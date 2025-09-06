@@ -3,8 +3,8 @@
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "dev": "NODE_ENV=development node index.js",
-    "prod": "NODE_ENV=production node index.js",
+    "dev": "cross-env NODE_ENV=development node index.js",
+    "prod": "cross-env NODE_ENV=production node index.js",
     "start:docker": "cp .env.docker .env && node index.js"
   },
   "dependencies": {
@@ -13,5 +13,8 @@
     "express": "4.18.2",
     "multer": "^2.0.2",
     "webtorrent": "^1.9.7"
+  },
+  "devDependencies": {
+    "cross-env": "^10.0.0"
   }
 }
