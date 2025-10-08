@@ -21,11 +21,135 @@ import {
   Search,
   Globe,
   X,
-  Minimize2
+  Minimize2,
+  Upload,
+  FileText
 } from 'lucide-react';
 import { config } from '../config/environment';
 import progressService from '../services/progressService';
 import './VideoPlayer.css';
+
+// Subtitle Upload Form Component
+const SubtitleUploadForm = ({ onUpload, uploading, onCancel }) => {
+  const [selectedFile, setSelectedFile] = useState(null);
+  const [language, setLanguage] = useState('English');
+  const [filename, setFilename] = useState('');
+  const fileInputRef = useRef(null);
+
+  const handleFileSelect = (event) => {
+    const file = event.target.files[0];
+    if (file) {
+      setSelectedFile(file);
+      if (!filename) {
+        setFilename(file.name);
+      }
+    }
+  };
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    if (selectedFile && language) {
+      await onUpload(selectedFile, language, filename);
+    }
+  };
+
+  const supportedFormats = ['.srt', '.vtt', '.ass', '.ssa', '.sub', '.sbv'];
+
+  return (
+    <form onSubmit={handleSubmit} className="subtitle-upload-form">
+      <div className="upload-section">
+        <label className="upload-label">
+          <div className="upload-area">
+            <Upload size={32} />
+            <span>Choose Subtitle File</span>
+            <p>Supported formats: {supportedFormats.join(', ')}</p>
+          </div>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept={supportedFormats.join(',')}
+            onChange={handleFileSelect}
+            className="file-input"
+          />
+        </label>
+        
+        {selectedFile && (
+          <div className="selected-file">
+            <FileText size={16} />
+            <span>{selectedFile.name}</span>
+            <span className="file-size">({(selectedFile.size / 1024).toFixed(1)} KB)</span>
+          </div>
+        )}
+      </div>
+
+      <div className="upload-fields">
+        <div className="field-group">
+          <label htmlFor="language">Language:</label>
+          <select
+            id="language"
+            value={language}
+            onChange={(e) => setLanguage(e.target.value)}
+            required
+          >
+            <option value="English">English</option>
+            <option value="Turkish">Turkish</option>
+            <option value="Spanish">Spanish</option>
+            <option value="French">French</option>
+            <option value="German">German</option>
+            <option value="Italian">Italian</option>
+            <option value="Portuguese">Portuguese</option>
+            <option value="Russian">Russian</option>
+            <option value="Japanese">Japanese</option>
+            <option value="Korean">Korean</option>
+            <option value="Chinese">Chinese</option>
+            <option value="Arabic">Arabic</option>
+            <option value="Hindi">Hindi</option>
+            <option value="Other">Other</option>
+          </select>
+        </div>
+
+        <div className="field-group">
+          <label htmlFor="filename">Filename (optional):</label>
+          <input
+            id="filename"
+            type="text"
+            value={filename}
+            onChange={(e) => setFilename(e.target.value)}
+            placeholder="Leave empty to use original name"
+          />
+        </div>
+      </div>
+
+      <div className="upload-actions">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="cancel-button"
+          disabled={uploading}
+        >
+          Cancel
+        </button>
+        <button
+          type="submit"
+          className="upload-button"
+          disabled={!selectedFile || uploading}
+        >
+          {uploading ? (
+            <>
+              <Loader2 size={16} className="spinning" />
+              Uploading...
+            </>
+          ) : (
+            <>
+              <Upload size={16} />
+              Upload Subtitle
+            </>
+          )}
+        </button>
+      </div>
+    </form>
+  );
+};
 
 const VideoPlayer = ({ 
   src, 
@@ -67,10 +191,13 @@ const VideoPlayer = ({
   // Subtitle/CC support
   const [availableSubtitles, setAvailableSubtitles] = useState([]);
   const [onlineSubtitles, setOnlineSubtitles] = useState([]);
+  const [customSubtitles, setCustomSubtitles] = useState([]);
   const [currentSubtitle, setCurrentSubtitle] = useState(null);
   const [showSubtitleMenu, setShowSubtitleMenu] = useState(false);
   const [subtitlesEnabled, setSubtitlesEnabled] = useState(false);
   const [isSearchingOnline, setIsSearchingOnline] = useState(false);
+  const [showUploadDialog, setShowUploadDialog] = useState(false);
+  const [uploadingSubtitle, setUploadingSubtitle] = useState(false);
   
   // Enhanced torrent/streaming states
   const [torrentStats, setTorrentStats] = useState({
@@ -222,6 +349,33 @@ const VideoPlayer = ({
     }
   }, [torrentHash]);
 
+  // Fetch custom subtitles
+  const fetchCustomSubtitles = useCallback(async () => {
+    if (!torrentHash) {
+      console.log('VideoPlayer: No torrentHash provided for custom subtitle fetching');
+      return;
+    }
+    
+    console.log('VideoPlayer: Fetching custom subtitles for torrent:', torrentHash);
+    console.log('VideoPlayer: API URL:', `${config.apiBaseUrl}/api/subtitles/${torrentHash}`);
+    
+    try {
+      const response = await fetch(`${config.apiBaseUrl}/api/subtitles/${torrentHash}`);
+      console.log('VideoPlayer: Custom subtitle response status:', response.status);
+      
+      if (response.ok) {
+        const customSubtitles = await response.json();
+        console.log('VideoPlayer: Found custom subtitles:', customSubtitles.length, customSubtitles);
+        setCustomSubtitles(customSubtitles);
+      } else {
+        const errorText = await response.text();
+        console.error('VideoPlayer: Failed to fetch custom subtitles, status:', response.status, 'error:', errorText);
+      }
+    } catch (error) {
+      console.warn('VideoPlayer: Failed to fetch custom subtitles:', error);
+    }
+  }, [torrentHash]);
+
   // Extract language from subtitle filename
   const extractLanguageFromFilename = (filename) => {
     const languageMap = {
@@ -277,8 +431,22 @@ const VideoPlayer = ({
     console.log('VideoPlayer: torrentHash changed:', torrentHash);
     if (torrentHash) {
       fetchSubtitles();
+      fetchCustomSubtitles();
     }
-  }, [torrentHash, fetchSubtitles]);
+  }, [torrentHash, fetchSubtitles, fetchCustomSubtitles]);
+
+  // Auto-enable subtitles when they are loaded
+  useEffect(() => {
+    const video = videoRef.current;
+    if (video && video.textTracks.length > 0) {
+      const textTrack = video.textTracks[0];
+      if (textTrack.mode !== 'showing') {
+        console.log('Auto-enabling subtitles');
+        textTrack.mode = 'showing';
+        setSubtitlesEnabled(true);
+      }
+    }
+  }, [currentSubtitle]);
 
   // Search for online subtitles based on filename
   const searchOnlineSubtitles = useCallback(async (filename) => {
@@ -358,6 +526,86 @@ const VideoPlayer = ({
       console.error('Error loading online subtitle:', error);
     }
   }, []);
+
+  // Upload custom subtitle
+  const uploadCustomSubtitle = useCallback(async (file, language, filename) => {
+    if (!torrentHash) {
+      console.error('No torrent hash available for subtitle upload');
+      return;
+    }
+
+    setUploadingSubtitle(true);
+    
+    try {
+      const formData = new FormData();
+      formData.append('subtitleFile', file);
+      formData.append('torrentHash', torrentHash);
+      formData.append('language', language);
+      formData.append('filename', filename);
+
+      const response = await fetch(`${config.apiBaseUrl}/api/subtitles/upload`, {
+        method: 'POST',
+        body: formData
+      });
+
+      if (response.ok) {
+        const result = await response.json();
+        console.log('Subtitle uploaded successfully:', result);
+        
+        // Refresh custom subtitles
+        await fetchCustomSubtitles();
+        
+        // Close upload dialog
+        setShowUploadDialog(false);
+        
+        // Show success message
+        alert('Subtitle uploaded successfully!');
+        
+        return result;
+      } else {
+        const error = await response.json();
+        throw new Error(error.error || 'Upload failed');
+      }
+    } catch (error) {
+      console.error('Error uploading subtitle:', error);
+      alert(`Subtitle upload failed: ${error.message}`);
+    } finally {
+      setUploadingSubtitle(false);
+    }
+  }, [torrentHash, fetchCustomSubtitles]);
+
+  // Convert SRT to VTT format
+  const convertSRTtoVTT = (srtContent) => {
+    try {
+      // Add VTT header
+      let vttContent = 'WEBVTT\n\n';
+      
+      // Split by double newlines to get subtitle blocks
+      const blocks = srtContent.trim().split(/\n\s*\n/);
+      
+      blocks.forEach(block => {
+        const lines = block.trim().split('\n');
+        if (lines.length >= 3) {
+          // Skip the first line (subtitle number)
+          const timeLine = lines[1];
+          const textLines = lines.slice(2);
+          
+          // Convert SRT time format to VTT time format
+          // SRT: 00:00:01,000 --> 00:00:04,000
+          // VTT: 00:00:01.000 --> 00:00:04.000
+          const vttTimeLine = timeLine.replace(/,/g, '.');
+          
+          vttContent += vttTimeLine + '\n';
+          vttContent += textLines.join('\n') + '\n\n';
+        }
+      });
+      
+      return vttContent;
+    } catch (error) {
+      console.error('Error converting SRT to VTT:', error);
+      return srtContent; // Return original if conversion fails
+    }
+  };
 
   // Extract clean media name from filename
   const extractMediaName = (filename) => {
@@ -452,12 +700,20 @@ const VideoPlayer = ({
     };
     const handleCanPlayThrough = () => setIsLoading(false);
 
+    // Handle video seeking for subtitle sync
+    const handleSeeked = () => {
+      console.log('Video seeked to:', video.currentTime);
+      // Subtitles should automatically sync with video time
+      // No need to manually manipulate currentTime
+    };
+
     video.addEventListener('loadedmetadata', handleLoadedMetadata);
     video.addEventListener('timeupdate', handleTimeUpdate);
     video.addEventListener('progress', handleProgress);
     video.addEventListener('waiting', handleWaiting);
     video.addEventListener('canplay', handleCanPlay);
     video.addEventListener('canplaythrough', handleCanPlayThrough);
+    video.addEventListener('seeked', handleSeeked);
 
     return () => {
       video.removeEventListener('loadedmetadata', handleLoadedMetadata);
@@ -466,6 +722,7 @@ const VideoPlayer = ({
       video.removeEventListener('waiting', handleWaiting);
       video.removeEventListener('canplay', handleCanPlay);
       video.removeEventListener('canplaythrough', handleCanPlayThrough);
+      video.removeEventListener('seeked', handleSeeked);
     };
   }, [src, initialTime, onTimeUpdate, onProgress, updateBufferedProgress, torrentHash, fileIndex, title, hasShownResumeDialog, hasAppliedInitialTime]);
 
@@ -917,22 +1174,118 @@ const VideoPlayer = ({
       existingTracks.forEach(track => track.remove());
       
       if (subtitleFile) {
-        // Create new track element
-        const track = document.createElement('track');
-        track.kind = 'subtitles';
-        track.label = subtitleFile.language;
-        track.srclang = subtitleFile.language.toLowerCase().substring(0, 2);
-        track.src = subtitleFile.url;
-        track.default = true;
+        console.log('Loading subtitle:', subtitleFile);
         
-        video.appendChild(track);
-        
-        // Wait for track to load
-        track.addEventListener('load', () => {
-          if (video.textTracks.length > 0) {
-            video.textTracks[0].mode = subtitlesEnabled ? 'showing' : 'hidden';
+        // Handle custom subtitles differently
+        if (subtitleFile.type === 'custom') {
+          // For custom subtitles, fetch the content and create a blob URL
+          try {
+            const response = await fetch(subtitleFile.url);
+            if (response.ok) {
+              const subtitleContent = await response.text();
+              console.log('Subtitle content preview:', subtitleContent.substring(0, 200));
+              console.log('Subtitle content length:', subtitleContent.length);
+              
+              // Check if content looks like a valid subtitle
+              if (subtitleContent.trim().length === 0) {
+                console.error('Subtitle content is empty');
+                return;
+              }
+              
+              // Convert SRT to VTT if needed
+              let processedContent = subtitleContent;
+              let contentType = 'text/plain';
+              
+              if (subtitleFile.filename.toLowerCase().endsWith('.srt')) {
+                console.log('Converting SRT to VTT format');
+                processedContent = convertSRTtoVTT(subtitleContent);
+                contentType = 'text/vtt';
+              }
+              
+              const blob = new Blob([processedContent], { type: contentType });
+              const subtitleUrl = URL.createObjectURL(blob);
+              console.log('Created blob URL:', subtitleUrl);
+              
+              const track = document.createElement('track');
+              track.kind = 'subtitles';
+              track.label = `${subtitleFile.language} (Custom)`;
+              track.srclang = subtitleFile.language.toLowerCase().substring(0, 2);
+              track.src = subtitleUrl;
+              track.default = true;
+              
+              console.log('Track element created:', {
+                kind: track.kind,
+                label: track.label,
+                srclang: track.srclang,
+                src: track.src
+              });
+              
+              video.appendChild(track);
+              
+              track.addEventListener('load', () => {
+                console.log('Track load event fired');
+                console.log('Video text tracks count:', video.textTracks.length);
+                
+                if (video.textTracks.length > 0) {
+                  const textTrack = video.textTracks[0];
+                  console.log('Text track details:', {
+                    kind: textTrack.kind,
+                    label: textTrack.label,
+                    language: textTrack.language,
+                    mode: textTrack.mode,
+                    readyState: textTrack.readyState
+                  });
+                  
+                  // Force subtitle to show
+                  textTrack.mode = 'showing';
+                  setSubtitlesEnabled(true);
+                  
+                  console.log('Custom subtitle loaded and enabled');
+                }
+              });
+              
+              track.addEventListener('error', (e) => {
+                console.error('Error loading custom subtitle:', e);
+                console.error('Track error details:', {
+                  error: e,
+                  src: track.src,
+                  kind: track.kind,
+                  label: track.label,
+                  srclang: track.srclang
+                });
+              });
+              
+              // Add additional event listeners for debugging
+              track.addEventListener('loadstart', () => {
+                console.log('Track loadstart event fired');
+              });
+              
+              track.addEventListener('canplay', () => {
+                console.log('Track canplay event fired');
+              });
+            } else {
+              console.error('Failed to fetch custom subtitle:', response.status);
+            }
+          } catch (error) {
+            console.error('Error fetching custom subtitle:', error);
           }
-        });
+        } else {
+          // For torrent subtitles, use direct URL
+          const track = document.createElement('track');
+          track.kind = 'subtitles';
+          track.label = subtitleFile.language;
+          track.srclang = subtitleFile.language.toLowerCase().substring(0, 2);
+          track.src = subtitleFile.url;
+          track.default = true;
+          
+          video.appendChild(track);
+          
+          track.addEventListener('load', () => {
+            if (video.textTracks.length > 0) {
+              video.textTracks[0].mode = subtitlesEnabled ? 'showing' : 'hidden';
+            }
+          });
+        }
         
         setCurrentSubtitle(subtitleFile);
       } else {
@@ -949,8 +1302,21 @@ const VideoPlayer = ({
     const video = videoRef.current;
     if (video && video.textTracks.length > 0) {
       const newEnabled = !subtitlesEnabled;
-      video.textTracks[0].mode = newEnabled ? 'showing' : 'hidden';
+      const textTrack = video.textTracks[0];
+      
+      console.log('Toggling subtitles:', {
+        currentMode: textTrack.mode,
+        newEnabled,
+        trackLabel: textTrack.label,
+        trackLanguage: textTrack.language
+      });
+      
+      textTrack.mode = newEnabled ? 'showing' : 'hidden';
       setSubtitlesEnabled(newEnabled);
+      
+      console.log('Subtitles toggled to:', textTrack.mode);
+    } else {
+      console.log('No text tracks available for toggling');
     }
   };
 
@@ -1248,7 +1614,7 @@ const VideoPlayer = ({
               {showSubtitleMenu && (
                 <div className="subtitle-dropdown">
                   <div className="subtitle-section">
-                    <span>Local Subtitles</span>
+                    <span>Torrent Subtitles</span>
                     
                     {/* None option */}
                     <button
@@ -1274,7 +1640,40 @@ const VideoPlayer = ({
                     {/* No local subtitles available */}
                     {availableSubtitles.length === 0 && (
                       <div className="no-subtitles">
-                        No local subtitles available
+                        No torrent subtitles available
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Custom Subtitles Section */}
+                  <div className="subtitle-section">
+                    <span>Custom Subtitles</span>
+                    
+                    {/* Upload button */}
+                    <button
+                      onClick={() => setShowUploadDialog(true)}
+                      className="subtitle-option upload-option"
+                    >
+                      <Download size={16} />
+                      Upload Subtitle
+                    </button>
+                    
+                    {/* Custom subtitle tracks */}
+                    {customSubtitles.map((subtitle, index) => (
+                      <button
+                        key={`custom-${index}`}
+                        onClick={() => loadSubtitle(subtitle)}
+                        className={`subtitle-option ${currentSubtitle?.filename === subtitle.filename ? 'active' : ''}`}
+                      >
+                        <Languages size={16} />
+                        {subtitle.language} (Custom)
+                      </button>
+                    ))}
+                    
+                    {/* No custom subtitles available */}
+                    {customSubtitles.length === 0 && (
+                      <div className="no-subtitles">
+                        No custom subtitles uploaded
                       </div>
                     )}
                   </div>
@@ -1407,6 +1806,31 @@ const VideoPlayer = ({
               >
                 Resume at {progressService.formatTime(resumeData.currentTime)}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Subtitle Upload Dialog */}
+      {showUploadDialog && (
+        <div className="upload-dialog-overlay">
+          <div className="upload-dialog">
+            <div className="upload-dialog-header">
+              <h3>Upload Custom Subtitle</h3>
+              <button 
+                onClick={() => setShowUploadDialog(false)}
+                className="close-button"
+              >
+                <X size={20} />
+              </button>
+            </div>
+            
+            <div className="upload-dialog-content">
+              <SubtitleUploadForm 
+                onUpload={uploadCustomSubtitle}
+                uploading={uploadingSubtitle}
+                onCancel={() => setShowUploadDialog(false)}
+              />
             </div>
           </div>
         </div>
